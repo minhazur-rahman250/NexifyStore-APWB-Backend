@@ -17,6 +17,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     seedPassword: env.SEED_PASSWORD,
     port: Number(env.PORT ?? 7000),
     corsOrigin: env.CORS_ORIGIN?.split(',').map((s) => s.trim()),
+    trustProxy: Number(env.TRUST_PROXY ?? 0),
     smtpUrl: env.SMTP_URL,
     mailFrom: env.MAIL_FROM,
   };

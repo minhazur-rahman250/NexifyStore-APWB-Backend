@@ -10,6 +10,8 @@ export async function createApp(config: Config, databaseFolder?: string, quiet =
     logger: quiet ? ['error', 'fatal'] : ['log', 'warn', 'error', 'fatal'],
     abortOnError: false,
   });
+  // How many proxies stand in front, so that request limits count visitors and not the web app.
+  app.set('trust proxy', config.trustProxy);
   app.use(helmet());
   app.useBodyParser('json', { limit: '50kb' });
   if (config.corsOrigin) app.enableCors({ origin: config.corsOrigin });
