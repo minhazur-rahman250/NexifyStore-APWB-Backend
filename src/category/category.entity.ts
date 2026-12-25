@@ -1,30 +1,13 @@
-// src/products/category.entity.ts
-import {
-  Entity,
-  PrimaryGeneratedColumn,
-  Column,
-  ManyToOne,
-  OneToMany,
-  JoinColumn,
-} from 'typeorm';
-import { UserEntity } from '../auth/user.entity';
-import { ProductEntity } from '../products/product.entity';
+import { Column, Entity, PrimaryGeneratedColumn } from 'typeorm';
 
 @Entity('categories')
 export class CategoryEntity {
   @PrimaryGeneratedColumn()
   id: number;
 
-  @Column({ length: 100 })
+  @Column({ type: 'varchar', length: 60, unique: true })
   name: string;
 
-  @Column({ type: 'text', nullable: true })
+  @Column({ type: 'varchar', length: 300, default: '' })
   description: string;
-
-  @ManyToOne(() => UserEntity, { nullable: true })
-  @JoinColumn({ name: 'created_by_admin_id' })
-  createdByAdmin: UserEntity;
-
-  @OneToMany(() => ProductEntity, (p) => p.category)
-  products: ProductEntity[];
 }

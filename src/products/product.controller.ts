@@ -1,55 +1,63 @@
 import {
-  Controller,
-  Get,
-  Post,
-  Patch,
-  Delete,
-  Param,
   Body,
-  Query,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
   ParseIntPipe,
-  UsePipes,
-  ValidationPipe,
+  Patch,
+  Post,
+  Query,
 } from '@nestjs/common';
-import { ProductService } from './product.service';
-import { ProductDto } from './product.dto';
- 
+import { CurrentUser, Public, Roles } from '../auth/auth.guard.js';
+import { UserEntity } from '../auth/user.entity.js';
+import { PageDto } from '../common/page.dto.js';
+import { ProductDto, ProductQueryDto, UpdateProductDto } from './product.dto.js';
+import { ProductService } from './product.service.js';
+
 @Controller('products')
 export class ProductController {
-  constructor(private readonly productService: ProductService) {}
- 
-  // POST /products  -> create product 
-  @Post()
-  @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
-  create(@Body() dto: ProductDto) {
-    return this.productService.create(dto);
-  }
- 
-  // GET /products  -> all products (optional search)
+  constructor(private readonly products: ProductService) {}
+
+  @Public()
   @Get()
-  findAll(@Query('search') search?: string) {
-    return this.productService.findAll(search);
+  findAll(@Query() query: ProductQueryDto) {
+    return this.products.findAll(query);
   }
- 
-  // GET /products/:id
+
+  @Roles('seller')
+  @Get('mine')
+  findMine(@CurrentUser() seller: UserEntity, @Query() query: PageDto) {
+    return this.products.findMine(seller, query);
+  }
+
+  @Public()
   @Get(':id')
   findOne(@Param('id', ParseIntPipe) id: number) {
-    return this.productService.findOne(id);
+    return this.products.findOne(id);
   }
- 
-  // PATCH /products/:id
+
+  @Roles('seller')
+  @Post()
+  create(@CurrentUser() seller: UserEntity, @Body() dto: ProductDto) {
+    return this.products.create(seller, dto);
+  }
+
+  @Roles('seller')
   @Patch(':id')
-  @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
   update(
+    @CurrentUser() seller: UserEntity,
     @Param('id', ParseIntPipe) id: number,
-    @Body() dto: Partial<ProductDto>,
+    @Body() dto: UpdateProductDto,
   ) {
-    return this.productService.update(id, dto);
+    return this.products.update(seller, id, dto);
   }
- 
-  // DELETE /products/:id
+
+  @Roles('seller')
+  @HttpCode(204)
   @Delete(':id')
-  remove(@Param('id', ParseIntPipe) id: number) {
-    return this.productService.remove(id);
+  remove(@CurrentUser() seller: UserEntity, @Param('id', ParseIntPipe) id: number) {
+    return this.products.archive(seller, id);
   }
 }

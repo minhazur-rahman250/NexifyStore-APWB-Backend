@@ -1,102 +1,104 @@
-// src/supplier/supplier.controller.ts
 import {
+  Body,
+  ConflictException,
   Controller,
   Get,
-  Post,
-  Put,
-  Patch,
-  Delete,
+  NotFoundException,
   Param,
-  Body,
-  Query,
-  UseInterceptors,
-  UploadedFile,
-  ParseFilePipe,
-  MaxFileSizeValidator,
-  FileTypeValidator,
-  UsePipes,
-  ValidationPipe,
+  ParseIntPipe,
+  Patch,
+  Post,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
-import { extname } from 'path';
-import { SupplierService } from './supplier.service';
-import { SupplierDto } from './supplier.dto';
-import { AllValidationPipe } from './pipes/all-validation.pipe';
+import { IsIn, IsInt, IsNumber, Max, Min } from 'class-validator';
+import { DataSource } from 'typeorm';
+import { CurrentUser, Roles } from '../auth/auth.guard.js';
+import { UserEntity } from '../auth/user.entity.js';
+import { notify } from '../notifications/notification.entity.js';
+import { ProductEntity } from '../products/product.entity.js';
+import { ProductService } from '../products/product.service.js';
+import { SupplierStockEntity } from './supplier-stock.entity.js';
 
-@Controller('supplier')
+export class OfferDto {
+  @IsInt()
+  productId: number;
+
+  @IsInt({ message: 'Enter a whole number' })
+  @Min(1, { message: 'Offer at least one' })
+  @Max(100_000)
+  quantity: number;
+
+  @IsNumber({ maxDecimalPlaces: 2 }, { message: 'Enter a price with at most two decimals' })
+  @Min(1, { message: 'The price must be at least 1 taka' })
+  @Max(1_000_000)
+  price: number;
+}
+export class AnswerDto {
+  @IsIn(['Accepted', 'Declined'])
+  status: 'Accepted' | 'Declined';
+}
+
+@Controller('offers')
 export class SupplierController {
-  constructor(private readonly supplierService: SupplierService) {}
+  constructor(
+    private readonly db: DataSource,
+    private readonly products: ProductService,
+  ) {}
 
-  // ========== ORIGINAL SUPPLIER ENDPOINTS (UserEntity) ==========
-
-  // POST /supplier
-  @Post()
-  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
-  create(@Body() createSupplierDto: SupplierDto) {
-    return this.supplierService.create(createSupplierDto);
-  }
-
-  // GET /supplier
+  @Roles('supplier', 'seller')
   @Get()
-  findAll() {
-    return this.supplierService.findAll();
+  findMine(@CurrentUser() user: UserEntity) {
+    return this.db
+      .createQueryBuilder(SupplierStockEntity, 'o')
+      .innerJoin('o.supplier', 'u')
+      .innerJoin('o.product', 'p')
+      .innerJoin('p.seller', 's')
+      .addSelect(['u.id', 'u.fullName', 'p.id', 'p.name', 'p.stock', 's.id', 's.fullName'])
+      .where(user.role === 'supplier' ? 'u.id = :me' : 's.id = :me', { me: user.id })
+      .orderBy('o.id', 'DESC')
+      .take(100)
+      .getMany();
   }
 
-  // GET /supplier/:id
-  @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.supplierService.findOne(id);
+  @Roles('supplier')
+  @Post()
+  async create(@CurrentUser() supplier: UserEntity, @Body() { productId, ...dto }: OfferDto) {
+    const product = await this.products.findOne(productId);
+    return this.db.transaction(async (tx) => {
+      const { id } = await tx.save(SupplierStockEntity, { ...dto, supplier, product: { id: productId } });
+      await notify(
+        tx,
+        product.seller.id,
+        'New stock offer',
+        `${supplier.fullName} offers ${dto.quantity} × ${product.name}.`,
+      );
+      return { id };
+    });
   }
 
-  // GET /supplier/search/byemail
-  @Get('search/byemail')
-  findByEmail(@Query('email') email: string) {
-    return this.supplierService.findByEmail(email);
-  }
-
-  // PUT /supplier/:id
-  @Put(':id')
-  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
-  update(@Param('id') id: string, @Body() updateSupplierDto: Partial<SupplierDto>) {
-    return this.supplierService.update(id, updateSupplierDto);
-  }
-
-  // PUT /supplier/:supplierId/products
-  @Put(':supplierId/products')
-  @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
-  replaceSupplierProducts(
-    @Param('supplierId') supplierId: string,
-    @Body() body: { productIds: number[] },
-  ) {
-    return this.supplierService.replaceSupplierProducts(supplierId, body.productIds);
-  }
-
-  // GET /supplier/:supplierId/products
-  @Get(':supplierId/products')
-  getSupplierProducts(@Param('supplierId') supplierId: string) {
-    return this.supplierService.getSupplierProducts(supplierId);
-  }
-
-  // PATCH /supplier/:id
+  @Roles('seller')
   @Patch(':id')
-  @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
-  patch(@Param('id') id: string, @Body() partialData: Partial<SupplierDto>) {
-    return this.supplierService.patch(id, partialData);
+  async answer(
+    @CurrentUser() seller: UserEntity,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() { status }: AnswerDto,
+  ) {
+    await this.db.transaction(async (tx) => {
+      const offer = await tx.findOne(SupplierStockEntity, {
+        where: { id, product: { seller: { id: seller.id } } },
+        relations: { product: true, supplier: true },
+      });
+      if (!offer) throw new NotFoundException('You have no such offer');
+      const { affected } = await tx.update(SupplierStockEntity, { id, status: 'Offered' }, { status });
+      if (!affected) throw new ConflictException('This offer already has an answer');
+      if (status === 'Accepted')
+        await tx.increment(ProductEntity, { id: offer.product.id }, 'stock', offer.quantity);
+      await notify(
+        tx,
+        offer.supplier.id,
+        `Offer ${status.toLowerCase()}`,
+        `${seller.fullName} ${status.toLowerCase()} your offer of ${offer.quantity} × ${offer.product.name}.`,
+      );
+    });
+    return { id, status };
   }
-
-  // DELETE /supplier/:id
-  @Delete(':id')
-  delete(@Param('id') id: string) {
-    return this.supplierService.delete(id);
-  }
-
-  // GET /supplier/count/all
-  @Get('count/all')
-  countAll() {
-    return this.supplierService.countAll();
-  }
-
-  // ========== CATEGORY 2 & 4 ENDPOINTS (same as your existing, omitted for brevity) ==========
-  // Keep your category2 and category4 endpoints as they are, since they already work with SupplierService.
 }

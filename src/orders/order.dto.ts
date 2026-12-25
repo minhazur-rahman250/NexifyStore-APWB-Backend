@@ -1,27 +1,12 @@
-import { IsArray, IsInt, IsNotEmpty, IsNumber, IsString, Min, ValidateNested } from 'class-validator';
-import { Type } from 'class-transformer';
- 
-export class OrderItemInputDto {
-  @IsInt()
-  @Min(1)
-  productId: number;
- 
-  @IsInt()
-  @Min(1)
-  quantity: number;
- 
-  @IsNumber()
-  @Min(0)
-  price: number;
-}
- 
-export class CreateOrderDto {
-  @IsString()
-  @IsNotEmpty()
-  buyerId: string;
- 
-  @IsArray()
-  @ValidateNested({ each: true })
-  @Type(() => OrderItemInputDto)
-  items: OrderItemInputDto[];
+import { PickType, PartialType } from '@nestjs/mapped-types';
+import { IsIn } from 'class-validator';
+import { RegisterDto } from '../auth/auth.dto.js';
+import { ORDER_STATUSES, type OrderStatus } from './order.entity.js';
+
+/** Deliver somewhere else than the address in the profile. Prices and totals are never read from a request. */
+export class CheckoutDto extends PartialType(PickType(RegisterDto, ['address', 'phone'] as const)) {}
+
+export class MoveOrderDto {
+  @IsIn(ORDER_STATUSES)
+  status: OrderStatus;
 }
