@@ -1,267 +1,75 @@
-import {
-  Injectable,
-  BadRequestException,
-  UnauthorizedException,
-  HttpException,
-  HttpStatus,
-} from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
+import bcrypt from 'bcrypt';
 import { Repository } from 'typeorm';
-import { UserEntity } from './user.entity';
-import { RegisterDto, LoginDto } from './auth.dto';
-import { MailerService } from '@nestjs-modules/mailer';
-import { BuyerService } from 'src/buyer/buyer.service';
-import { SellerService } from 'src/seller/seller.service';
-import { SupplierService } from 'src/supplier/supplier.service';
+import { ChangePasswordDto, LoginDto, ProfileDto, RegisterDto } from './auth.dto.js';
+import { MailService } from './mail.service.js';
+import { UserEntity } from './user.entity.js';
+
+export const hash = (password: string) => bcrypt.hash(password, 12);
+/** Compared against when the email is unknown, so both answers take the same time. */
+const nobody = hash('nobody has this password');
 
 @Injectable()
 export class AuthService {
   constructor(
-    @InjectRepository(UserEntity)
-    private userRepo: Repository<UserEntity>,
-    private jwtService: JwtService,
-    private mailerService: MailerService,
-    private buyerService: BuyerService,
-    private sellerService: SellerService,
-    private supplierService: SupplierService,
-
+    @InjectRepository(UserEntity) private readonly users: Repository<UserEntity>,
+    private readonly jwt: JwtService,
+    private readonly mail: MailService,
   ) {}
 
-  // ========== REGISTER ==========
-  async register(registerDto: RegisterDto) {
-    const { email, password, fullName, phone, address, role } = registerDto;
-
-    // Check if email already exists
-    const existingUser = await this.userRepo.findOne({ where: { email } });
-    if (existingUser) {
-      throw new BadRequestException('Email already registered');
-    }
-
+  async register(dto: RegisterDto) {
+    const status = dto.role === 'buyer' ? ('active' as const) : ('pending' as const);
+    const password = await hash(dto.password);
     try {
-      // Create new user (password will be hashed automatically in @BeforeInsert)
-      const user = this.userRepo.create({
-        fullName,
-        email,
+      // Fields are named one by one, so a request can never set its own status.
+      await this.users.insert({
+        fullName: dto.fullName,
+        email: dto.email,
         password,
-        phone,
-        address,
-        role: role as 'admin' | 'seller' | 'buyer' | 'supplier',
-        status: 'active',
+        phone: dto.phone,
+        address: dto.address,
+        role: dto.role,
+        status,
       });
-
-      const savedUser = await this.userRepo.save(user);
-
-      // Create related records based on role
-      if (savedUser.role === 'buyer') {
-        await this.buyerService.createFromUser(savedUser);
-      }
-      if (savedUser.role === 'seller') {
-        await this.sellerService.createUser(savedUser, {
-          fullName: savedUser.fullName,
-          age: undefined,
-        } as any);
-      }
-      if (savedUser.role === 'supplier') {
-        await this.supplierService.createCategory4FromUser(savedUser);
-      }
-
-      // ========== MAILER (Bonus - Send Welcome Email) ==========
-      // Make this "best effort": if mail fails, do NOT break registration
-      try {
-        await this.mailerService.sendMail({
-          to: email,
-          subject: 'Welcome to NexifyStore!',
-          text: `Hello ${fullName},\n\nWelcome to NexifyStore! Your account has been successfully created.\n\nBest regards,\nNexifyStore Team`,
-          html: `
-            <h2>Welcome to NexifyStore!</h2>
-            <p>Hello ${fullName},</p>
-            <p>Your account has been successfully created.</p>
-            <p><strong>Email:</strong> ${email}</p>
-            <p><strong>Role:</strong> ${role}</p>
-            <p>Thank you for joining us!</p>
-            <p>Best regards,<br/>NexifyStore Team</p>
-          `,
-        });
-      } catch (mailError) {
-        // Log error in real app; here we just ignore mail failure
-        console.error('Failed to send welcome email:', mailError?.message);
-      }
-
-      return {
-        message: 'User registered successfully',
-        data: {
-          id: savedUser.id,
-          email: savedUser.email,
-          fullName: savedUser.fullName,
-          role: savedUser.role,
-        },
-      };
-    } catch (error) {
-      throw new HttpException(
-        {
-          status: HttpStatus.INTERNAL_SERVER_ERROR,
-          message: 'Registration failed',
-          error: error.message,
-        },
-        HttpStatus.INTERNAL_SERVER_ERROR,
-      );
+    } catch (e) {
+      if ((e as { code?: string }).code === '23505')
+        throw new ConflictException('This email already has an account');
+      throw e;
     }
+    this.mail.welcome(dto.email, dto.fullName, status === 'pending');
+    return { status };
   }
 
-  // ========== LOGIN (JWT Token Generation) ==========
-  async login(loginDto: LoginDto) {
-    const { email, password } = loginDto;
-
-    // Find user by email
-    const user = await this.userRepo.findOne({ where: { email } });
-    if (!user) {
-      throw new UnauthorizedException('Invalid email or password');
-    }
-
-    // Check if user is active
-    if (user.status === 'inactive') {
-      throw new UnauthorizedException('User account is inactive');
-    }
-
-    // Compare password using entity method (uses bcrypt internally)
-    const isPasswordValid = await user.comparePassword(password);
-    if (!isPasswordValid) {
-      throw new UnauthorizedException('Invalid email or password');
-    }
-
-    // Generate JWT Token
-    const payload = { id: user.id, email: user.email, role: user.role };
-    const token = this.jwtService.sign(payload, {
-      expiresIn: '24h',
-      secret: 'your-secret-key-change-this-in-production',
-    });
-
+  async login(dto: LoginDto) {
+    const user = await this.users
+      .createQueryBuilder('u')
+      .addSelect('u.password')
+      .where('u.email = :email', { email: dto.email })
+      .getOne();
+    const right = await bcrypt.compare(dto.password, user?.password ?? (await nobody));
+    if (!user || !right) throw new UnauthorizedException('The email or password is wrong');
+    if (user.status === 'pending')
+      throw new UnauthorizedException('An administrator has not approved this account yet');
+    if (user.status !== 'active') throw new UnauthorizedException('This account is not active');
     return {
-      message: 'Login successful',
-      data: {
-        accessToken: token,
-        user: {
-          id: user.id,
-          email: user.email,
-          fullName: user.fullName,
-          role: user.role,
-        },
-      },
+      accessToken: await this.jwt.signAsync({ sub: user.id }),
+      user: { id: user.id, fullName: user.fullName, email: user.email, role: user.role },
     };
   }
 
-  // ========== GET ALL USERS ==========
-  async getAllUsers() {
-    try {
-      const users = await this.userRepo.find();
-      return {
-        message: 'All users fetched',
-        data: users,
-        count: users.length,
-      };
-    } catch (error) {
-      throw new HttpException(
-        {
-          status: HttpStatus.BAD_REQUEST,
-          message: 'Failed to fetch users',
-          error: error.message,
-        },
-        HttpStatus.BAD_REQUEST,
-      );
-    }
+  async update(user: UserEntity, dto: ProfileDto) {
+    return this.users.save(Object.assign(user, dto));
   }
 
-  // ========== GET USER BY ID ==========
-  async getUserById(id: string) {
-    try {
-      const user = await this.userRepo.findOne({ where: { id } });
-      if (!user) {
-        throw new HttpException(
-          {
-            status: HttpStatus.NOT_FOUND,
-            message: 'User not found',
-          },
-          HttpStatus.NOT_FOUND,
-        );
-      }
-      return {
-        message: 'User found',
-        data: user,
-      };
-    } catch (error) {
-      throw new HttpException(
-        {
-          status: HttpStatus.INTERNAL_SERVER_ERROR,
-          message: error.message,
-        },
-        HttpStatus.INTERNAL_SERVER_ERROR,
-      );
-    }
-  }
-
-  // ========== UPDATE USER ROLE (Admin Only) ==========
-  async updateUserRole(userId: string, role: string) {
-    try {
-      const user = await this.userRepo.findOne({ where: { id: userId } });
-      if (!user) {
-        throw new HttpException(
-          {
-            status: HttpStatus.NOT_FOUND,
-            message: 'User not found',
-          },
-          HttpStatus.NOT_FOUND,
-        );
-      }
-
-      user.role = role as any;
-      const updatedUser = await this.userRepo.save(user);
-
-      return {
-        message: 'User role updated successfully',
-        data: updatedUser,
-      };
-    } catch (error) {
-      throw new HttpException(
-        {
-          status: HttpStatus.INTERNAL_SERVER_ERROR,
-          message: 'Failed to update user role',
-          error: error.message,
-        },
-        HttpStatus.INTERNAL_SERVER_ERROR,
-      );
-    }
-  }
-
-  // ========== DELETE USER ==========
-  async deleteUser(userId: string) {
-    try {
-      const user = await this.userRepo.findOne({ where: { id: userId } });
-      if (!user) {
-        throw new HttpException(
-          {
-            status: HttpStatus.NOT_FOUND,
-            message: 'User not found',
-          },
-          HttpStatus.NOT_FOUND,
-        );
-      }
-
-      await this.userRepo.remove(user);
-
-      return {
-        message: 'User deleted successfully',
-      };
-    } catch (error) {
-      throw new HttpException(
-        {
-          status: HttpStatus.INTERNAL_SERVER_ERROR,
-          message: 'Failed to delete user',
-          error: error.message,
-        },
-        HttpStatus.INTERNAL_SERVER_ERROR,
-      );
-    }
+  async changePassword(user: UserEntity, dto: ChangePasswordDto) {
+    const { password } = await this.users.findOneOrFail({
+      where: { id: user.id },
+      select: { id: true, password: true },
+    });
+    if (!(await bcrypt.compare(dto.current, password)))
+      throw new BadRequestException('Your current password is wrong');
+    await this.users.update(user.id, { password: await hash(dto.next) });
   }
 }
-  

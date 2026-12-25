@@ -1,70 +1,79 @@
-// src/products/product.entity.ts
 import {
-  Entity,
-  PrimaryGeneratedColumn,
+  Check,
   Column,
-  ManyToOne,
-  OneToMany,
-  ManyToMany,
+  CreateDateColumn,
+  Entity,
+  Index,
   JoinColumn,
+  ManyToOne,
+  PrimaryGeneratedColumn,
+  type Relation,
 } from 'typeorm';
-import { UserEntity } from '../auth/user.entity';
-import { CategoryEntity } from '../category/category.entity';
-import { ReviewEntity } from '../review/review.entity';
-import { OrderItemEntity } from '../orders/order-item.entity';
-import { CartItemEntity } from '../cart/cart-item.entity';
-import { SupplierStockEntity } from '../supplier/supplier-stock.entity';
-import { NotificationEntity } from '../notifications/notification.entity';
+import { UserEntity } from '../auth/user.entity.js';
+import { CategoryEntity } from '../category/category.entity.js';
+import { decimal } from '../common/money.js';
+
+/** Sellers choose one of these drawings. Nothing is uploaded and no outside address is loaded. */
+export const PICTURES = [
+  'bag',
+  'bottle',
+  'brush',
+  'soap',
+  'basket',
+  'cup',
+  'plate',
+  'notebook',
+  'lamp',
+  'plant',
+  'cloth',
+  'jar',
+] as const;
+export type Picture = (typeof PICTURES)[number];
 
 @Entity('products')
+@Check('"stock" >= 0')
+@Check('"price" > 0')
 export class ProductEntity {
   @PrimaryGeneratedColumn()
   id: number;
 
-  @Column({ length: 150 })
+  @Column({ type: 'varchar', length: 120 })
   name: string;
 
-  @Column('numeric')
+  @Column({ type: 'numeric', precision: 12, scale: 2, transformer: decimal })
   price: number;
 
-  @Column('int')
+  @Column({ type: 'int' })
   stock: number;
 
-  @Column({ type: 'text', nullable: true })
-  description?: string;
+  @Column({ type: 'varchar', length: 2000 })
+  description: string;
 
-  @Column({ type: 'timestamptz', nullable: true })
-  addedDate?: Date;
+  /** What it is made of, in the seller's words. */
+  @Column({ type: 'varchar', length: 160 })
+  madeOf: string;
 
-  @Column({ type: 'varchar', nullable: true })
-  socialLink?: string;
+  /** What to do with it when it is worn out. */
+  @Column({ type: 'varchar', length: 160 })
+  afterUse: string;
 
-  @ManyToOne(() => CategoryEntity, (cat) => cat.products, { nullable: true }) //supplier
+  @Column({ type: 'varchar', length: 20 })
+  picture: Picture;
+
+  /** Removed from the shop, but old orders can still show it. */
+  @Column({ type: 'boolean', default: false })
+  archived: boolean;
+
+  @CreateDateColumn({ type: 'timestamptz' })
+  createdAt: Date;
+
+  @Index()
+  @ManyToOne(() => CategoryEntity, { nullable: false })
   @JoinColumn({ name: 'category_id' })
-  category: CategoryEntity;
+  category: Relation<CategoryEntity>;
 
-  @OneToMany(() => NotificationEntity, (n) => n.product)//Admin
-  notifications: NotificationEntity[];
-
-  
-  @ManyToOne(() => UserEntity, (u) => u.products)//seller
+  @Index()
+  @ManyToOne(() => UserEntity, { nullable: false })
   @JoinColumn({ name: 'seller_id' })
-  seller: UserEntity;
-
-  @OneToMany(() => ReviewEntity, (r) => r.product)//buyer
-  reviews: ReviewEntity[];
-
-  @OneToMany(() => OrderItemEntity, (item) => item.product)//buyer
-  orderItems: OrderItemEntity[];
-
-  @OneToMany(() => CartItemEntity, (item) => item.product)//buyer
-  cartItems: CartItemEntity[];
-
-  @OneToMany(() => SupplierStockEntity, (stock) => stock.product)//supplier
-  supplierStocks: SupplierStockEntity[];
-
-  @ManyToMany(() => UserEntity, (u) => u.suppliedProducts)//supplier
-  suppliers: UserEntity[];
-  Category4Suppliers: any;
-   //notifications: any;
+  seller: Relation<UserEntity>;
 }

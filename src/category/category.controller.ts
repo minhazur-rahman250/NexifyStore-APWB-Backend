@@ -1,55 +1,77 @@
 import {
-  Controller,
-  Get,
-  Post,
-  Patch,
-  Delete,
-  Param,
-  Query,
   Body,
+  ConflictException,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  NotFoundException,
+  Param,
   ParseIntPipe,
-  UsePipes,
-  ValidationPipe,
+  Patch,
+  Post,
 } from '@nestjs/common';
-import { CategoryService } from './category.service';
-import { CategoryDto } from './category.dto';
- 
+import { PartialType } from '@nestjs/mapped-types';
+import { InjectRepository } from '@nestjs/typeorm';
+import { IsOptional, IsString, Length, MaxLength } from 'class-validator';
+import { Repository } from 'typeorm';
+import { trim } from '../auth/auth.dto.js';
+import { Public, Roles } from '../auth/auth.guard.js';
+import { ProductEntity } from '../products/product.entity.js';
+import { CategoryEntity } from './category.entity.js';
+
+export class CategoryDto {
+  @trim()
+  @IsString()
+  @Length(2, 60)
+  name: string;
+
+  @IsOptional()
+  @trim()
+  @IsString()
+  @MaxLength(300)
+  description?: string;
+}
+export class UpdateCategoryDto extends PartialType(CategoryDto) {}
+
+const taken = (e: { code?: string }) => {
+  if (e.code === '23505') throw new ConflictException('This category already exists');
+  throw e;
+};
+
 @Controller('categories')
 export class CategoryController {
-  constructor(private readonly categoryService: CategoryService) {}
- 
-  // POST /categories
-  @Post()
-  @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
-  create(@Body() dto: CategoryDto) {
-    return this.categoryService.create(dto);
-  }
- 
-  // GET /categories  or /categories?search=...
+  constructor(
+    @InjectRepository(CategoryEntity) private readonly categories: Repository<CategoryEntity>,
+    @InjectRepository(ProductEntity) private readonly products: Repository<ProductEntity>,
+  ) {}
+
+  @Public()
   @Get()
-  findAll(@Query('search') search?: string) {
-    return this.categoryService.findAll(search);
+  findAll() {
+    return this.categories.find({ order: { name: 'ASC' } });
   }
- 
-  // GET /categories/:id
-  @Get(':id')
-  findOne(@Param('id', ParseIntPipe) id: number) {
-    return this.categoryService.findOne(id);
+
+  @Roles('admin')
+  @Post()
+  create(@Body() dto: CategoryDto) {
+    return this.categories.save(this.categories.create(dto)).catch(taken);
   }
- 
-  // PATCH /categories/:id
+
+  @Roles('admin')
   @Patch(':id')
-  @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
-  update(
-    @Param('id', ParseIntPipe) id: number,
-    @Body() dto: Partial<CategoryDto>,
-  ) {
-    return this.categoryService.update(id, dto);
+  async update(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateCategoryDto) {
+    const category = await this.categories.findOneBy({ id });
+    if (!category) throw new NotFoundException('Category not found');
+    return this.categories.save(Object.assign(category, dto)).catch(taken);
   }
- 
-  // DELETE /categories/:id
+
+  @Roles('admin')
+  @HttpCode(204)
   @Delete(':id')
-  remove(@Param('id', ParseIntPipe) id: number) {
-    return this.categoryService.remove(id);
+  async remove(@Param('id', ParseIntPipe) id: number) {
+    if (await this.products.existsBy({ category: { id } }))
+      throw new ConflictException('This category still has products');
+    await this.categories.delete(id);
   }
 }

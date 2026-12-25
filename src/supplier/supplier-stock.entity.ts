@@ -1,37 +1,47 @@
-// src/supplier/entities/supplier-stock.entity.ts
 import {
-  Entity,
-  PrimaryGeneratedColumn,
+  Check,
   Column,
-  ManyToOne,
+  CreateDateColumn,
+  Entity,
+  Index,
   JoinColumn,
+  ManyToOne,
+  PrimaryGeneratedColumn,
+  type Relation,
 } from 'typeorm';
-import { UserEntity } from '../auth/user.entity';
-import { ProductEntity } from '../products/product.entity';
-import { Category4Supplier } from './category4-supplier.entity';
+import { UserEntity } from '../auth/user.entity.js';
+import { decimal } from '../common/money.js';
+import { ProductEntity } from '../products/product.entity.js';
 
+export type OfferStatus = 'Offered' | 'Accepted' | 'Declined';
+
+/** A supplier offers more stock of a product. The seller accepts or declines. */
 @Entity('supplier_stocks')
+@Check('"quantity" > 0')
 export class SupplierStockEntity {
   @PrimaryGeneratedColumn()
   id: number;
 
-  // main supplier user
-  @ManyToOne(() => UserEntity, (u) => u.supplierStocks)
+  @Index()
+  @ManyToOne(() => UserEntity, { nullable: false })
   @JoinColumn({ name: 'supplier_id' })
-  supplier: UserEntity;
+  supplier: Relation<UserEntity>;
 
-  // lab-এর Category4Supplier এর সাথে relation দেখাতে চাইলে
-  @ManyToOne(() => Category4Supplier, (c) => c.stocks, { nullable: true })
-  @JoinColumn({ name: 'category4_supplier_id' })
-  category4Supplier: Category4Supplier;
-
-  @ManyToOne(() => ProductEntity, (p) => p.supplierStocks)
+  @Index()
+  @ManyToOne(() => ProductEntity, { nullable: false })
   @JoinColumn({ name: 'product_id' })
-  product: ProductEntity;
+  product: Relation<ProductEntity>;
 
-  @Column('int')
+  @Column({ type: 'int' })
   quantity: number;
 
-  @Column('numeric')
+  /** What the seller pays for each piece. */
+  @Column({ type: 'numeric', precision: 12, scale: 2, transformer: decimal })
   price: number;
+
+  @Column({ type: 'enum', enum: ['Offered', 'Accepted', 'Declined'], default: 'Offered' })
+  status: OfferStatus;
+
+  @CreateDateColumn({ type: 'timestamptz' })
+  createdAt: Date;
 }

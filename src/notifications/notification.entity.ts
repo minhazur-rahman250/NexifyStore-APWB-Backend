@@ -1,37 +1,39 @@
-// src/notifications/notification.entity.ts
 import {
-  Entity,
-  PrimaryGeneratedColumn,
   Column,
-  ManyToOne,
+  CreateDateColumn,
+  Entity,
+  type EntityManager,
+  Index,
   JoinColumn,
+  ManyToOne,
+  PrimaryGeneratedColumn,
+  type Relation,
 } from 'typeorm';
-import { UserEntity } from '../auth/user.entity';
-import { ProductEntity } from '../products/product.entity';
+import { UserEntity } from '../auth/user.entity.js';
 
 @Entity('notifications')
 export class NotificationEntity {
   @PrimaryGeneratedColumn()
   id: number;
 
-  @ManyToOne(() => UserEntity, (u) => u.notifications)
+  @Index()
+  @ManyToOne(() => UserEntity, { nullable: false })
   @JoinColumn({ name: 'user_id' })
-  user: UserEntity;
+  user: Relation<UserEntity>;
 
-  @ManyToOne(() => ProductEntity, (p: ProductEntity) => p.notifications, { nullable: true })
-  @JoinColumn({ name: 'product_id' })
-  product: ProductEntity;
-
-  @Column()
+  @Column({ type: 'varchar', length: 120 })
   title: string;
 
-  @Column('text')
+  @Column({ type: 'varchar', length: 600 })
   message: string;
 
-  @Column({
-    type: 'enum',
-    enum: ['Read', 'Unread'],
-    default: 'Unread',
-  })
-  status: string;
+  @Column({ type: 'boolean', default: false })
+  read: boolean;
+
+  @CreateDateColumn({ type: 'timestamptz' })
+  createdAt: Date;
 }
+
+/** Written in the same transaction as the event, so there is never one without the other. */
+export const notify = (tx: EntityManager, userId: string, title: string, message: string) =>
+  tx.insert(NotificationEntity, { user: { id: userId }, title, message });

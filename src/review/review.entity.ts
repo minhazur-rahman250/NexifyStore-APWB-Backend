@@ -1,29 +1,38 @@
-// src/products/review.entity.ts
 import {
-  Entity,
-  PrimaryGeneratedColumn,
+  Check,
   Column,
-  ManyToOne,
+  CreateDateColumn,
+  Entity,
   JoinColumn,
+  ManyToOne,
+  PrimaryGeneratedColumn,
+  type Relation,
+  Unique,
 } from 'typeorm';
-import { ProductEntity } from '../products/product.entity';
-import { UserEntity } from '../auth/user.entity';
+import { UserEntity } from '../auth/user.entity.js';
+import { ProductEntity } from '../products/product.entity.js';
+
 @Entity('reviews')
+@Unique(['product', 'buyer'])
+@Check('"rating" BETWEEN 1 AND 5')
 export class ReviewEntity {
   @PrimaryGeneratedColumn()
   id: number;
 
-  @ManyToOne(() => ProductEntity, (p) => p.reviews)
+  @ManyToOne(() => ProductEntity, { nullable: false })
   @JoinColumn({ name: 'product_id' })
-  product: ProductEntity;
+  product: Relation<ProductEntity>;
 
-  @ManyToOne(() => UserEntity, (u) => u.reviews)
+  @ManyToOne(() => UserEntity, { nullable: false })
   @JoinColumn({ name: 'buyer_id' })
-  buyer: UserEntity;
+  buyer: Relation<UserEntity>;
 
-  @Column('int')
+  @Column({ type: 'int' })
   rating: number;
 
-  @Column({ type: 'text', nullable: true })
+  @Column({ type: 'varchar', length: 1000 })
   comment: string;
+
+  @CreateDateColumn({ type: 'timestamptz' })
+  createdAt: Date;
 }
